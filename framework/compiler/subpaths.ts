@@ -114,6 +114,7 @@ export const SUBPATHS: Record<string, SubpathDecl> = {
   "hosts/macos-embedded": { file: "hosts/macos-embedded/pocket.host.json" },
   "hosts/gba": { file: "hosts/gba/pocket.host.json" },
   "hosts/ipodnano": { file: "hosts/ipodnano/pocket.host.json" },
+  "hosts/nano7g": { file: "hosts/nano7g/pocket.host.json" },
 
   components: {
     file: {
