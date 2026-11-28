@@ -4287,6 +4287,38 @@ fn shape_budget_frees_masks_the_frame_did_not_use() {
     assert_eq!(ui.shape_cache_bytes(), 1024);
 }
 
+#[test]
+fn settled_is_false_while_something_can_still_change_the_next_frame() {
+    let mut ui = Ui::new();
+    let n = ui.create_node(0);
+    ui.set_prop(n, spec::prop::WIDTH, 100.0);
+    ui.set_prop(n, spec::prop::HEIGHT, 20.0);
+    ui.insert_before(spec::ROOT_ID, n, 0);
+    // The new node still has to be laid out.
+    assert!(!ui.settled());
+    ui.tick();
+    ui.draw();
+    assert!(ui.settled());
+    // A live animation, and a layout the next tick has to redo.
+    let animation = ui.animate(
+        n,
+        spec::prop::WIDTH,
+        200.0,
+        167,
+        spec::Easing::Linear as u8,
+        0,
+    );
+    assert!(animation > 0);
+    assert!(!ui.settled());
+    for _ in 0..20 {
+        ui.tick();
+    }
+    ui.draw();
+    assert!(ui.settled());
+    ui.set_prop(n, spec::prop::HEIGHT, 30.0);
+    assert!(!ui.settled());
+}
+
 // ---- virtual cursor (spec ops 27..29) -----------------------------------------
 
 /// A detached-from-flow PAINTED box at (x, y) sized w x h under `parent`

@@ -22,3 +22,8 @@ pocket-render = { workspace = true, default-features = true }
 
 [dev-dependencies]
 pocket-raster = { workspace = true, default-features = true }
+
+[features]
+# Skip the DrawList rebuild and presentation of a frame that changed
+# nothing drawn (no op, no input, no live animation, sprite or physics).
+quiet-frames = []
