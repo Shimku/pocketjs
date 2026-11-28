@@ -243,6 +243,26 @@ impl Ui {
             .copied()
             .unwrap_or(NodeId::NONE)
     }
+    /// The visible, focusable node at or above a touch hit, or NONE: a tap on
+    /// a button's label presses the button. Touch hosts send the result as
+    /// `Input::target`.
+    pub fn press_target(&self, hit: NodeId) -> NodeId {
+        let mut current = hit;
+        while current != NodeId::NONE {
+            if self.focusable.contains(&current) {
+                return if self.visible(current) {
+                    current
+                } else {
+                    NodeId::NONE
+                };
+            }
+            if current == NodeId::ROOT {
+                break;
+            }
+            current = NodeId(self.core.read().node_parent(current.0));
+        }
+        NodeId::NONE
+    }
     pub fn set_focusable(&mut self, node: NodeId, enabled: bool) {
         if enabled && self.core.read().node_exists(node.0) {
             self.focusable.insert(node);
@@ -779,5 +799,40 @@ mod model_tests {
             Some(&Completion::Value(Value::I32(4)))
         );
         assert!(ui.model_ready().deliveries.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod press_target_tests {
+    use super::*;
+    use pocketjs_core::spec::{NodeType, prop};
+
+    fn view(ui: &mut Ui, parent: NodeId) -> NodeId {
+        let node = ui.create_node(NodeType::View as u8);
+        ui.insert_before(parent, node, NodeId::NONE);
+        node
+    }
+
+    #[test]
+    fn a_hit_resolves_to_the_focusable_node_above_it() {
+        let mut ui = Ui::new();
+        let button = view(&mut ui, NodeId::ROOT);
+        let label = view(&mut ui, button);
+        let other = view(&mut ui, NodeId::ROOT);
+        ui.set_focusable(button, true);
+        assert_eq!(ui.press_target(button), button);
+        assert_eq!(ui.press_target(label), button);
+        assert_eq!(ui.press_target(other), NodeId::NONE);
+        assert_eq!(ui.press_target(NodeId::NONE), NodeId::NONE);
+    }
+
+    #[test]
+    fn a_hidden_button_is_not_a_target() {
+        let mut ui = Ui::new();
+        let button = view(&mut ui, NodeId::ROOT);
+        let label = view(&mut ui, button);
+        ui.set_focusable(button, true);
+        ui.set_prop(button, prop::DISPLAY, f64::from(Display::None as u8));
+        assert_eq!(ui.press_target(label), NodeId::NONE);
     }
 }
