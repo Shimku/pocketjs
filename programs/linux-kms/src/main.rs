@@ -33,6 +33,7 @@ struct Options {
     card: Option<PathBuf>,
     fb: Option<PathBuf>,
     inputs: Vec<PathBuf>,
+    pointercal: Option<PathBuf>,
     frames: Option<u64>,
     headless: bool,
     check: bool,
@@ -44,18 +45,20 @@ fn options() -> Result<Option<Options>, Box<dyn Error>> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--help" => {
-                println!("pocket-linux-kms [--package app.pkb] [--card /dev/dri/card0] [--fb /dev/fb0] [--input /dev/input/eventN] [--frames N] [--check | --headless]\nHost contract {} is compiled in from the build's host export. Default bundle: /usr/share/pocketjs/app.pkb. DRM falls back to fbdev; --headless is an explicit diagnostic output. With --features alsa, --pcm-test DEVICE writes a silent PCM diagnostic.", profile::ID);
+                println!("pocket-linux-kms [--package app.pkb] [--card /dev/dri/card0] [--fb /dev/fb0] [--input /dev/input/eventN] [--pointercal /etc/pointercal] [--frames N] [--check | --headless]\nHost contract {} is compiled in from the build's host export. Default bundle: /usr/share/pocketjs/app.pkb. DRM falls back to fbdev; --headless is an explicit diagnostic output. With --features alsa, --pcm-test DEVICE writes a silent PCM diagnostic.", profile::ID);
                 return Ok(None);
             }
             "--headless" => output.headless = true,
             "--check" => output.check = true,
-            "--package" | "--card" | "--fb" | "--input" | "--frames" | "--pcm-test" => {
+            "--package" | "--card" | "--fb" | "--input" | "--pointercal" | "--frames"
+            | "--pcm-test" => {
                 let value = args.next().ok_or_else(|| error("missing option value"))?;
                 match arg.as_str() {
                     "--package" => output.package = Some(value.into()),
                     "--card" => output.card = Some(value.into()),
                     "--fb" => output.fb = Some(value.into()),
                     "--input" => output.inputs.push(value.into()),
+                    "--pointercal" => output.pointercal = Some(value.into()),
                     "--pcm-test" => output.pcm_test = Some(value),
                     _ => output.frames = Some(value.parse()?),
                 }
@@ -227,13 +230,25 @@ fn run(options: Options) -> Result<(), Box<dyn Error>> {
             if inputs.len() > 16 {
                 return Err(error("at most 16 evdev sources are supported").into());
             }
+            let pointercal = match &options.pointercal {
+                Some(path) => Some(
+                    pocket_linux_evdev::Pointercal::parse(&std::fs::read_to_string(path)?)
+                        .ok_or_else(|| {
+                            error(format!("{}: expected seven integers", path.display()))
+                        })?,
+                ),
+                None => None,
+            };
             for (index, path) in inputs.iter().enumerate() {
-                let device = pocket_linux_evdev::Evdev::open(
+                let mut device = pocket_linux_evdev::Evdev::open(
                     path,
                     profile.logical_viewports[0],
                     index as u32 * 16,
                     16,
                 )?;
+                if let Some(calibration) = pointercal {
+                    device.set_calibration(calibration, size);
+                }
                 runtime.add_input_source(Box::new(device)).map_err(error)?;
             }
         }

@@ -135,6 +135,11 @@ impl Evdev {
     pub fn set_surface(&mut self, surface: u32, extent: [u32; 2]) -> io::Result<()> {
         self.decoder.set_surface(surface, extent)
     }
+    /// Maps this device's contacts through a tslib calibration for a panel of
+    /// `panel` pixels (see Decoder::set_calibration).
+    pub fn set_calibration(&mut self, calibration: crate::Pointercal, panel: [u32; 2]) {
+        self.decoder.set_calibration(calibration, panel);
+    }
     /// Replaces the default key table for this device (see Decoder::set_keymap).
     pub fn set_keymap(&mut self, keymap: &[(u16, u32)]) {
         self.decoder.set_keymap(keymap);
