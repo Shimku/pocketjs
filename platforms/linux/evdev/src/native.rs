@@ -24,7 +24,7 @@ fn bits(file: &File, kind: u8) -> io::Result<[u8; 96]> {
     if unsafe {
         libc::ioctl(
             file.as_raw_fd(),
-            request(0x20 + kind, bytes.len()),
+            request(0x20 + kind, bytes.len()) as _,
             bytes.as_mut_ptr(),
         )
     } < 0
@@ -41,7 +41,7 @@ fn range(file: &File, code: u8) -> Option<AxisRange> {
     if unsafe {
         libc::ioctl(
             file.as_raw_fd(),
-            request(0x40 + code, size_of::<AbsInfo>()),
+            request(0x40 + code, size_of::<AbsInfo>()) as _,
             &mut value,
         )
     } < 0
