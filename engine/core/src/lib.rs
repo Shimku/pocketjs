@@ -2215,6 +2215,35 @@ impl Ui {
         }
     }
 
+    /// Whether the next tick and draw would build the same DrawList as the
+    /// last one, given no operation or input in between: no live animation
+    /// track or timeline, no physics world, no animated sprite (their cell
+    /// follows the frame counter), no streamed font (draws record glyph
+    /// visibility) and no pending layout. False whenever unsure.
+    pub fn settled(&self) -> bool {
+        !self.layout.needs()
+            && self
+                .physics
+                .as_ref()
+                .is_none_or(|physics| physics.is_idle())
+            && !self.anims.tracks.iter().any(|track| track.alive)
+            && !self.timelines.iter().any(|timeline| timeline.alive)
+            && !self
+                .tree
+                .slots
+                .iter()
+                .any(|node| node.alive && node.sprite_frames > 0)
+            && (0..spec::MAX_FONT_SLOTS).all(|slot| {
+                self.fonts
+                    .atlas(slot as u8)
+                    .is_none_or(|atlas| atlas.stream.is_none())
+            })
+            && self
+                .auxiliary
+                .as_ref()
+                .is_none_or(|auxiliary| !auxiliary.layout.needs())
+    }
+
     // ---- physics (ui.physics; contracts/spec/physics.ts) ----------------------
 
     /// Install the physics engine (`pocket-physics`). Programs install it
