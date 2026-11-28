@@ -25,6 +25,7 @@ export const PROGRAMS: readonly ProgramEntry[] = [
   { id: "macos-widget", profile: "macos-widget", directory: "macos-widget" },
   { id: "gba", profile: "gba", directory: "gba" },
   { id: "ipodnano", profile: "ipodnano", directory: "ipodnano" },
+  { id: "nano7g", profile: "nano7g", directory: "nano7g" },
   { id: "sim", profile: "psp-runtime", directory: "sim" },
   { id: "linux-kms", profile: "product-linux-kms", directory: "linux-kms" },
 ];

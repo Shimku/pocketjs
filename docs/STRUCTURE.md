@@ -56,6 +56,7 @@ pocketjs/
 ├─ programs/
 │  ├─ psp/ vita/ 3ds/       console entries and host configs
 │  ├─ gba/ ipodnano/        fixed-console programs
+│  ├─ nano7g/               iPod nano 7th generation (NanoApps)
 │  ├─ web/ sim/             reference programs and their composition
 │  ├─ ipodtouch4/ ipodtouch6/ music-player programs
 │  ├─ ios-simulator/        NativeScript shell and UIKit integration

@@ -11,5 +11,6 @@ export const RUST_TOOLCHAINS = {
   ps3: BUILD_STD_NIGHTLY,
   gba: BUILD_STD_NIGHTLY,
   ipodNano: BUILD_STD_NIGHTLY,
+  nano7g: BUILD_STD_NIGHTLY,
   idfDataSmoke: BUILD_STD_NIGHTLY,
 } as const;

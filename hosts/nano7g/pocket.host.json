@@ -1,0 +1,53 @@
+{
+  "format": "pocket-host/2",
+  "id": "nano7g",
+  "platform": "nanoapps",
+  "form": "takeover",
+  "cadences": [
+    30
+  ],
+  "display": {
+    "logicalViewports": [
+      [
+        240,
+        432
+      ],
+      [
+        240,
+        160
+      ],
+      [
+        176,
+        132
+      ],
+      [
+        480,
+        272
+      ],
+      [
+        432,
+        240
+      ]
+    ],
+    "presentations": [
+      "native",
+      "fit"
+    ],
+    "rasterDensity": 1,
+    "animation": "repaint"
+  },
+  "panel": {
+    "primary": [
+      240,
+      432
+    ]
+  },
+  "capabilities": [
+    "input.touch",
+    "input.buttons",
+    "io.offload",
+    "text.glyphs.baked",
+    "text.glyphs.streamed",
+    "ui.physics"
+  ]
+}

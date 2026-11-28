@@ -2768,6 +2768,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "pocketjs-nano7g"
+version = "0.17.0"
+dependencies = [
+ "critical-section",
+ "libm",
+ "linked_list_allocator",
+ "microts",
+ "pocket-drivers",
+ "pocket-profile-build",
+ "pocket-raster",
+ "pocket-runtime",
+ "pocket-spec",
+ "pocketjs-core",
+]
+
+[[package]]
+name = "pocketjs-nano7g-preview"
+version = "0.17.0"
+dependencies = [
+ "png 0.17.16",
+ "pocketjs-nano7g",
+]
+
+[[package]]
 name = "pocketjs-psp"
 version = "0.17.0"
 dependencies = [
