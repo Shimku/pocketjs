@@ -16,7 +16,7 @@ dist/linux-kms/runtime/pocket-linux-kms --package dist/app.pkb
 
 A Cargo build outside `pocket build` sets `POCKETJS_PROFILE_RS` to the `pocket_profile.rs` that `bun tools/pocket.ts host export --config programs/linux-kms/pocket.host.config.ts --out DIR` writes.
 
-DRM/KMS is attempted first; failure opens fbdev. Both drivers must match the host contract's physical size. `--card`, `--fb` and repeated `--input` arguments select device paths. Without input arguments, the program discovers `/dev/input/event*`; required input classes still have to be present. Product deployment owns device permissions and display-session access.
+DRM/KMS is attempted first; failure opens fbdev. Both drivers must match the host contract's physical size. `--card`, `--fb` and repeated `--input` arguments select device paths. Without input arguments, the program discovers `/dev/input/event*`; required input classes still have to be present. Product deployment owns device permissions and display-session access. **`--graphics-console` switches `/dev/tty0` to graphics mode while the program runs** so the kernel's framebuffer console draws no cursor or text over fbdev output, and restores text mode on exit. A failure to open the console is reported and the program continues.
 
 `--check` performs bundle and host contract admission without opening devices. `--headless --frames 3` selects an explicit diagnostic framebuffer and empty input source. It is not an automatic hardware fallback. The logical clock executes one guest turn per due wake; delayed wakes do not run extra guest turns.
 

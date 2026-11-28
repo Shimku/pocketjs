@@ -24,6 +24,39 @@ static STOP: AtomicBool = AtomicBool::new(false);
 extern "C" fn stop(_: libc::c_int) {
     STOP.store(true, Ordering::Relaxed);
 }
+/// Puts a virtual console in graphics mode (`KDSETMODE`, `KD_GRAPHICS`) so the
+/// kernel's framebuffer console stops drawing its cursor and text over the
+/// picture, and restores text mode on drop.
+#[cfg(target_os = "linux")]
+struct GraphicsConsole(std::fs::File);
+#[cfg(target_os = "linux")]
+impl GraphicsConsole {
+    const KDSETMODE: u32 = 0x4B3A;
+    const KD_TEXT: libc::c_int = 0;
+    const KD_GRAPHICS: libc::c_int = 1;
+    fn enter(path: &str) -> io::Result<Self> {
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)?;
+        Self::mode(&file, Self::KD_GRAPHICS)?;
+        Ok(Self(file))
+    }
+    fn mode(file: &std::fs::File, mode: libc::c_int) -> io::Result<()> {
+        use std::os::fd::AsRawFd;
+        // SAFETY: KDSETMODE takes its argument by value.
+        match unsafe { libc::ioctl(file.as_raw_fd(), Self::KDSETMODE as _, mode) } {
+            -1 => Err(io::Error::last_os_error()),
+            _ => Ok(()),
+        }
+    }
+}
+#[cfg(target_os = "linux")]
+impl Drop for GraphicsConsole {
+    fn drop(&mut self) {
+        let _ = Self::mode(&self.0, Self::KD_TEXT);
+    }
+}
 fn error(value: impl std::fmt::Debug) -> io::Error {
     io::Error::other(format!("{value:?}"))
 }
@@ -36,6 +69,7 @@ struct Options {
     frames: Option<u64>,
     headless: bool,
     check: bool,
+    graphics_console: bool,
     pcm_test: Option<String>,
 }
 fn options() -> Result<Option<Options>, Box<dyn Error>> {
@@ -44,11 +78,12 @@ fn options() -> Result<Option<Options>, Box<dyn Error>> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--help" => {
-                println!("pocket-linux-kms [--package app.pkb] [--card /dev/dri/card0] [--fb /dev/fb0] [--input /dev/input/eventN] [--frames N] [--check | --headless]\nHost contract {} is compiled in from the build's host export. Default bundle: /usr/share/pocketjs/app.pkb. DRM falls back to fbdev; --headless is an explicit diagnostic output. With --features alsa, --pcm-test DEVICE writes a silent PCM diagnostic.", profile::ID);
+                println!("pocket-linux-kms [--package app.pkb] [--card /dev/dri/card0] [--fb /dev/fb0] [--input /dev/input/eventN] [--frames N] [--graphics-console] [--check | --headless]\nHost contract {} is compiled in from the build's host export. Default bundle: /usr/share/pocketjs/app.pkb. DRM falls back to fbdev; --headless is an explicit diagnostic output. With --features alsa, --pcm-test DEVICE writes a silent PCM diagnostic.", profile::ID);
                 return Ok(None);
             }
             "--headless" => output.headless = true,
             "--check" => output.check = true,
+            "--graphics-console" => output.graphics_console = true,
             "--package" | "--card" | "--fb" | "--input" | "--frames" | "--pcm-test" => {
                 let value = args.next().ok_or_else(|| error("missing option value"))?;
                 match arg.as_str() {
@@ -251,6 +286,16 @@ fn run(options: Options) -> Result<(), Box<dyn Error>> {
         libc::signal(libc::SIGINT, stop as *const () as libc::sighandler_t);
         libc::signal(libc::SIGTERM, stop as *const () as libc::sighandler_t);
     }
+    #[cfg(target_os = "linux")]
+    let _console = if options.graphics_console && !options.headless {
+        let console = GraphicsConsole::enter("/dev/tty0");
+        if let Err(console) = &console {
+            eprintln!("--graphics-console: /dev/tty0: {console}");
+        }
+        console.ok()
+    } else {
+        None
+    };
     let mut clock = MonotonicClock::default();
     // One frame per cadence period; each advances the package rate divided by
     // the cadence in core ticks.
