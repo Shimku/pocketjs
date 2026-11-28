@@ -465,7 +465,7 @@ pub struct PaintCache {
     /// (logical radius px, generation-tagged texture handle). Handles re-validate
     /// through `tex_resolve` on every use: `free_texture` is allowed to free
     /// a disc slot (JS misuse), which simply goes stale here and re-bakes.
-    entries: Vec<(u32, i32)>,
+    entries: Vec<ShapeMask<u32>>,
     /// Radii above `DISC_MAX_R` without a disc: (logical radius px, frame of
     /// the last draw that asked for it, draws in a row that asked). At most
     /// `DISC_COUNTED`; one that the last two draws did not ask for is
@@ -474,11 +474,30 @@ pub struct PaintCache {
     /// Frames of the last two draws.
     drawn: [u64; 2],
     glyphs: Vec<GlyphPage>,
-    borders: Vec<([u32; 4], i32)>,
+    borders: Vec<ShapeMask<[u32; 4]>>,
     layouts: BTreeMap<u32, CachedTextLayout>,
     /// Soft-wrapped runs (PROP textWrap) by node slot: the source run, its
     /// typographic key and the run with breaks inserted (`None`: it fits).
     wraps: BTreeMap<u32, CachedWrap>,
+    /// Bytes of the baked disc and border masks held now.
+    shape_bytes: usize,
+    /// Most bytes the baked masks may hold; `usize::MAX` leaves them unbounded.
+    shape_budget: usize,
+    /// Bake masks at their exact size instead of the next power of two.
+    tight_masks: bool,
+    /// Masks freed to stay under `shape_budget`. Part of the raster revision,
+    /// because a frame that frees a mask changes what a retained draw list
+    /// can sample.
+    released: u64,
+}
+
+/// A baked disc or border mask: what it is for, its texture handle, the frame
+/// that last drew it and its size in bytes.
+struct ShapeMask<K> {
+    key: K,
+    handle: i32,
+    used: u64,
+    bytes: usize,
 }
 
 struct CachedWrap {
@@ -515,7 +534,89 @@ impl PaintCache {
             borders: Vec::new(),
             layouts: BTreeMap::new(),
             wraps: BTreeMap::new(),
+            shape_bytes: 0,
+            shape_budget: usize::MAX,
+            tight_masks: false,
+            released: 0,
         }
+    }
+
+    /// Masks freed to stay under the budget since the cache was made.
+    pub fn released_masks(&self) -> u64 {
+        self.released
+    }
+
+    /// Bytes of the baked disc and border masks held now.
+    pub fn shape_bytes(&self) -> usize {
+        self.shape_bytes
+    }
+
+    /// Caps the bytes of baked masks. A mask the frame being drawn did not
+    /// use is freed, oldest first, to make room for a new one; when every
+    /// mask is in use the shape is drawn with spans.
+    pub fn set_shape_budget(&mut self, bytes: usize) {
+        self.shape_budget = bytes;
+    }
+
+    /// Bakes masks at their exact size. A software rasterizer samples any
+    /// texture size, and a 19 px radius disc then takes 5.8 KB instead of
+    /// the 16 KB of a 64 x 64 texture.
+    pub fn set_tight_masks(&mut self, tight: bool) {
+        self.tight_masks = tight;
+    }
+
+    fn mask_dim(&self, n: u32) -> u32 {
+        if self.tight_masks {
+            n.max(1)
+        } else {
+            pow2_at_least(n)
+        }
+    }
+
+    /// Frees masks the draw of `frame` did not use, oldest first, until
+    /// `need` more bytes fit the budget. False when they cannot fit.
+    fn make_room(
+        &mut self,
+        textures: &mut Vec<crate::TexSlot>,
+        tex_free: &mut Vec<u32>,
+        need: usize,
+        frame: u64,
+    ) -> bool {
+        while self.shape_bytes.saturating_add(need) > self.shape_budget {
+            let disc = self
+                .entries
+                .iter()
+                .enumerate()
+                .filter(|(_, mask)| mask.used < frame)
+                .min_by_key(|(_, mask)| mask.used)
+                .map(|(i, mask)| (i, mask.used));
+            let border = self
+                .borders
+                .iter()
+                .enumerate()
+                .filter(|(_, mask)| mask.used < frame)
+                .min_by_key(|(_, mask)| mask.used)
+                .map(|(i, mask)| (i, mask.used));
+            let (handle, bytes) = match (disc, border) {
+                (Some((i, disc)), Some((_, border))) if disc <= border => {
+                    let mask = self.entries.swap_remove(i);
+                    (mask.handle, mask.bytes)
+                }
+                (_, Some((i, _))) => {
+                    let mask = self.borders.swap_remove(i);
+                    (mask.handle, mask.bytes)
+                }
+                (Some((i, _)), None) => {
+                    let mask = self.entries.swap_remove(i);
+                    (mask.handle, mask.bytes)
+                }
+                (None, None) => return false,
+            };
+            crate::tex_release(textures, tex_free, handle);
+            self.released = self.released.wrapping_add(1);
+            self.shape_bytes = self.shape_bytes.saturating_sub(bytes);
+        }
+        true
     }
 
     #[cfg(test)]
@@ -679,7 +780,7 @@ impl PaintCache {
         {
             return false;
         }
-        if self.entries.iter().any(|&(r, _)| r == r_px) {
+        if self.entries.iter().any(|mask| mask.key == r_px) {
             return true;
         }
         let [now, before] = self.drawn;
@@ -705,7 +806,7 @@ impl PaintCache {
                 1
             }
         };
-        let large = self.entries.iter().filter(|&&(r, _)| r > DISC_MAX_R);
+        let large = self.entries.iter().filter(|mask| mask.key > DISC_MAX_R);
         if draws < DISC_STABLE_DRAWS || large.count() >= DISC_LARGE_ENTRIES {
             return false;
         }
@@ -725,22 +826,29 @@ fn disc_texture(
     tex_free: &mut Vec<u32>,
     r_px: u32,
     raster_density: u32,
+    frame: u64,
 ) -> Option<(u32, u32)> {
     let raster_radius = r_px.checked_mul(raster_density)?;
     let size = 2u32.checked_mul(raster_radius)?;
-    let dim = pow2_at_least(size);
+    let dim = cache.mask_dim(size);
     if dim > spec::TEX_MAX_DIM {
         return None;
     }
-    if let Some(&(_, handle)) = cache.entries.iter().find(|&&(r, _)| r == r_px) {
+    if let Some(mask) = cache.entries.iter_mut().find(|mask| mask.key == r_px) {
         // Re-validate: a freed disc slot (free_texture on our handle) goes
         // stale here; drop the entry and re-bake below.
-        if crate::tex_resolve(textures, handle).is_some() {
-            return Some((handle as u32, dim));
+        if crate::tex_resolve(textures, mask.handle).is_some() {
+            mask.used = frame;
+            return Some((mask.handle as u32, dim));
         }
-        cache.entries.retain(|&(r, _)| r != r_px);
+        let bytes = mask.bytes;
+        cache.entries.retain(|mask| mask.key != r_px);
+        cache.shape_bytes = cache.shape_bytes.saturating_sub(bytes);
     }
     let byte_len = (dim * dim * 4) as usize;
+    if !cache.make_room(textures, tex_free, byte_len, frame) {
+        return None;
+    }
     // A box whose disc does not fit the heap keeps the span path.
     let mut px = Vec::new();
     px.try_reserve_exact(byte_len).ok()?;
@@ -808,7 +916,13 @@ fn disc_texture(
     if handle < 0 {
         return None;
     }
-    cache.entries.push((r_px, handle));
+    cache.entries.push(ShapeMask {
+        key: r_px,
+        handle,
+        used: frame,
+        bytes: byte_len,
+    });
+    cache.shape_bytes += byte_len;
     Some((handle as u32, dim))
 }
 
@@ -2677,8 +2791,8 @@ impl<'a> Walker<'a> {
         let density = self.raster_density;
         let w = width as u32 * density;
         let h = height as u32 * density;
-        let tw = pow2_at_least(w);
-        let th = pow2_at_least(h);
+        let tw = self.paint_cache.mask_dim(w);
+        let th = self.paint_cache.mask_dim(h);
         if tw > 128 || th > 128 {
             return None;
         }
@@ -2688,13 +2802,29 @@ impl<'a> Walker<'a> {
             radius.to_bits(),
             border.to_bits(),
         ];
-        if let Some(&(_, handle)) = self.paint_cache.borders.iter().find(|(k, _)| *k == key) {
-            if crate::tex_resolve(self.textures, handle).is_some() {
-                return Some((handle as u32, tw, th));
+        let frame = self.frame;
+        if let Some(mask) = self
+            .paint_cache
+            .borders
+            .iter_mut()
+            .find(|mask| mask.key == key)
+        {
+            if crate::tex_resolve(self.textures, mask.handle).is_some() {
+                mask.used = frame;
+                return Some((mask.handle as u32, tw, th));
             }
-            self.paint_cache.borders.retain(|(k, _)| *k != key);
+            let bytes = mask.bytes;
+            self.paint_cache.borders.retain(|mask| mask.key != key);
+            self.paint_cache.shape_bytes = self.paint_cache.shape_bytes.saturating_sub(bytes);
         }
         if self.paint_cache.borders.len() >= 16 {
+            return None;
+        }
+        let byte_len = (tw * th * 4) as usize;
+        if !self
+            .paint_cache
+            .make_room(self.textures, self.tex_free, byte_len, frame)
+        {
             return None;
         }
         let r = radius * density as f32;
@@ -2752,7 +2882,13 @@ impl<'a> Walker<'a> {
         if handle < 0 {
             return None;
         }
-        self.paint_cache.borders.push((key, handle));
+        self.paint_cache.borders.push(ShapeMask {
+            key,
+            handle,
+            used: frame,
+            bytes: byte_len,
+        });
+        self.paint_cache.shape_bytes += byte_len;
         Some((handle as u32, tw, th))
     }
 
@@ -3108,6 +3244,7 @@ impl<'a> Walker<'a> {
                     self.tex_free,
                     r_px,
                     self.raster_density,
+                    self.frame,
                 ) {
                     // RECT/TEX_QUAD encode integer x/y plus integer width/height.
                     // Quantize the shared outer edges once before splitting the
@@ -3161,6 +3298,7 @@ impl<'a> Walker<'a> {
                     self.tex_free,
                     r_px,
                     self.raster_density,
+                    self.frame,
                 ) {
                     let du = (r_px * self.raster_density) as f32 / dim as f32;
                     let vertical = vertical_gradient(&fill);
