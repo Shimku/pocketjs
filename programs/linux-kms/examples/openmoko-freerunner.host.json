@@ -1,0 +1,17 @@
+{
+  "format": "pocket-host/2",
+  "id": "openmoko-freerunner",
+  "platform": "linux",
+  "form": "embedded",
+  "cadences": [30],
+  "display": {
+    "logicalViewports": [[480, 640]],
+    "presentations": ["native"],
+    "rasterDensity": 1,
+    "animation": "composited"
+  },
+  "panel": {
+    "primary": [480, 640]
+  },
+  "capabilities": ["input.touch", "text.glyphs.baked"]
+}

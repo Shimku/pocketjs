@@ -23,3 +23,5 @@ DRM/KMS is attempted first; failure opens fbdev. Both drivers must match the hos
 `--features alsa` adds the optional PCM component. `--pcm-test null` writes and drains 512 stereo frames through libasound's null plugin. **The example host contract does not promise `audio.pcm` and the program does not mount `globalThis.audio`.** A product that promises guest audio must compose its stream service with the ALSA component and export that capability.
 
 The Buildroot adapter compiles the exported host contract into `/usr/bin/pocket-linux-kms` and installs the application bundle at `/usr/share/pocketjs/app.pkb`.
+
+The Openmoko Neo FreeRunner is a fbdev and evdev product of this program built for ARMv4T; see [its build and run notes](../../docs/OPENMOKO_FREERUNNER.md).
