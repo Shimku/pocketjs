@@ -323,6 +323,12 @@ pub struct Runtime {
     pending_frame: bool,
     embedded_viewport: bool,
     timing: Option<Timing>,
+    /// Quiet frames (feature `quiet-frames`): the core epoch the last
+    /// successful present drew, whether the last input frame was idle, and
+    /// whether the pending frame changed nothing that present would draw.
+    presented_epoch: Option<u64>,
+    idle_input: bool,
+    quiet: bool,
 }
 impl Runtime {
     pub fn new(config: RuntimeConfig) -> Result<Self, RuntimeError> {
@@ -361,6 +367,9 @@ impl Runtime {
             pending_frame: false,
             embedded_viewport: false,
             timing: None,
+            presented_epoch: None,
+            idle_input: false,
+            quiet: false,
         })
     }
     /// The booted package's tick rate and the cadence it is presented at;
@@ -438,6 +447,7 @@ impl Runtime {
         logical: [u32; 2],
         physical: [u32; 2],
     ) -> Result<(), RuntimeError> {
+        self.presented_epoch = None;
         if self.state != State::Running
             || !self.embedded_viewport
             || logical.contains(&0)
@@ -469,6 +479,7 @@ impl Runtime {
     /// application's logical viewport. The program prepares display descriptors
     /// first and restores them on failure. CPU raster targets use `resize_embedded`.
     pub fn resize_embedded_presentation(&mut self, physical: [u32; 2]) -> Result<(), RuntimeError> {
+        self.presented_epoch = None;
         self.validate_embedded_gpu_resize(physical)?;
         let refreshed = self
             .presenter
@@ -489,6 +500,7 @@ impl Runtime {
         logical: [f32; 2],
         physical: [u32; 2],
     ) -> Result<(), RuntimeError> {
+        self.presented_epoch = None;
         self.validate_embedded_gpu_resize(physical)?;
         if logical
             .iter()
@@ -774,6 +786,7 @@ impl Runtime {
         }
         self.state = State::Running;
         self.pending_frame = true;
+        self.quiet = false;
         Ok(())
     }
     pub fn boot(&mut self) -> Result<(), RuntimeError> {
@@ -876,6 +889,7 @@ impl Runtime {
         }
         self.state = State::Running;
         self.pending_frame = true;
+        self.quiet = false;
         Ok(())
     }
     /// Present the current tree. The previous frame of a Deferred renderer
@@ -900,6 +914,14 @@ impl Runtime {
         }
         let mut state = self.ops.core_mut()?;
         self.pending_frame = false;
+        if core::mem::take(&mut self.quiet) && self.state == State::Running {
+            // Nothing the DrawList is built from changed since the frame on
+            // screen: the rebuild would match it and the presenter would
+            // find no damage. Keep that frame.
+            self.presented_epoch = Some(state.epoch);
+            return Ok(());
+        }
+        self.presented_epoch = None;
         state.ui.draw();
         state.ui.draw_auxiliary();
         let presented = self.presenter.present(
@@ -909,6 +931,7 @@ impl Runtime {
         );
         track_textures(&self.presenter, &mut state.ui);
         presented?;
+        self.presented_epoch = Some(state.epoch);
         Ok(())
     }
     /// Complete in-flight Deferred frames: renderer wait, display flush or
@@ -918,6 +941,9 @@ impl Runtime {
     /// the failed display's damage history.
     pub fn complete_presentation(&mut self) -> Result<(), RuntimeError> {
         let completed = self.presenter.complete();
+        if completed.is_err() {
+            self.presented_epoch = None;
+        }
         // A caller-held core guard defers the release to the next present.
         if let Ok(mut state) = self.ops.state.try_borrow_mut() {
             // SAFETY: every submission up to `retired_frame` has retired.
@@ -942,6 +968,8 @@ impl Runtime {
         }
         let mut state = self.ops.core_mut()?;
         self.pending_frame = false;
+        self.quiet = false;
+        self.presented_epoch = None;
         state.ui.draw();
         state.ui.draw_auxiliary();
         let presented = self.presenter.present_with_overlay(
@@ -978,6 +1006,19 @@ impl Runtime {
         for source in &mut self.inputs {
             source.poll(&mut self.input);
         }
+        let idle_input = {
+            let f = self.input.frame();
+            f.buttons == 0
+                && f.axes.iter().all(|a| a.value == 0.0)
+                && f.relative.iter().all(|r| r.delta == 0)
+                && f.pointer.is_none()
+                && f.contacts.is_empty()
+                && f.cancelled.is_empty()
+                && f.text.is_empty()
+                && f.motion.is_none()
+        };
+        let was_idle = core::mem::replace(&mut self.idle_input, idle_input);
+        let before = self.ops.core()?.epoch;
         let encoded = {
             let mut state = self.ops.core_mut()?;
             self.encoder.encode(&mut state.ui, &self.input.frame())?
@@ -1011,9 +1052,18 @@ impl Runtime {
         }
         {
             let mut state = self.ops.core_mut()?;
+            let untouched = cfg!(feature = "quiet-frames")
+                && idle_input
+                && was_idle
+                && state.epoch == before
+                && self.presented_epoch == Some(before)
+                // Before the ticks: a tick that ends an animation changes the
+                // scene even though nothing is live after it.
+                && state.ui.settled();
             for _ in 0..ticks {
                 state.ui.tick();
             }
+            self.quiet = untouched && state.ui.settled();
             state.mutated();
         }
         self.pending_frame = true;
