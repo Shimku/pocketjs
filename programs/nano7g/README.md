@@ -4,8 +4,17 @@ This experimental host runs MicroTS apps on the iPod nano 7th generation as
 [NanoApps](https://github.com/nfzerox/NanoApps) `RAW_SURFACE` apps. **MicroTS
 compiles the TypeScript model and TSX view into Rust; the app links the
 generated code, the retained core and the software rasterizer, with no
-JavaScript VM.** The app in tree is [`apps/nano7g-hero`](../../apps/nano7g-hero),
-a 240 x 432 touch version of the Hero scene.
+JavaScript VM.** Apps:
+
+- [`apps/nano7g-hero`](../../apps/nano7g-hero), a 240 x 432 touch version of
+  the Hero scene;
+- [`apps/nano7g-tilt`](../../apps/nano7g-tilt), a `MotionHandler` demo on the
+  accelerometer;
+- [`apps/nano7g-samples`](../../apps/nano7g-samples): nano7g configs for the
+  upstream `gba-hero`, `ipodnano-hero` and `hero` samples at their own logical
+  size with `presentation: "fit"`;
+- `apps/solid-aot-lab/nano7g.host.config.ts` and
+  `apps/vue-sfc-lab/nano7g.host.config.ts`, the same for those two labs.
 
 Apps that use QuickJS are not part of this target yet. Several apps can be linked into one library (`build.ts --sample=key:dir`,
 repeated); it opens with a menu, and each app's menu key stops it, drops
