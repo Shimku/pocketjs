@@ -10,6 +10,12 @@ const files = (path: string): string[] => readdirSync(path, { withFileTypes: tru
 
 const CONFIGS = [
   "apps/nano7g-hero/pocket.host.config.ts",
+  "apps/nano7g-tilt/pocket.host.config.ts",
+  "apps/nano7g-samples/hero/pocket.host.config.ts",
+  "apps/nano7g-samples/gba-hero/pocket.host.config.ts",
+  "apps/nano7g-samples/ipodnano-hero/pocket.host.config.ts",
+  "apps/solid-aot-lab/nano7g.host.config.ts",
+  "apps/vue-sfc-lab/nano7g.host.config.ts",
 ];
 
 describe("iPod nano 7G host", () => {
