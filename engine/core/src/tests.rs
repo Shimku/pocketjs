@@ -4230,6 +4230,63 @@ fn large_corner_discs_are_bounded_in_size_and_number() {
     assert_eq!(corner_draw(&mut dense).0, 4, "32 px at density 2");
 }
 
+#[test]
+fn tight_masks_bake_a_disc_at_its_own_size() {
+    // Radius 9: an 18 x 18 disc is 1296 bytes, a 32 x 32 power of two 4096.
+    let mut tight = Ui::new();
+    tight.set_tight_masks(true);
+    let mut pow2 = Ui::new();
+    for ui in [&mut tight, &mut pow2] {
+        large_corner_box(ui, 0.0, 40.0, 9.0);
+        assert_eq!(corner_draw(ui), (4, 3));
+    }
+    assert_eq!(tight.shape_cache_bytes(), 18 * 18 * 4);
+    assert_eq!(pow2.shape_cache_bytes(), 32 * 32 * 4);
+    // The tight disc draws the same corners: both put the box on the screen.
+    let a = tight.draw().words.clone();
+    let b = pow2.draw().words.clone();
+    let mut ap = alloc::vec![0; spec::SCREEN_W as usize * spec::SCREEN_H as usize * 4];
+    let mut bp = ap.clone();
+    pocket_raster::render(&tight, &a, &mut ap);
+    pocket_raster::render(&pow2, &b, &mut bp);
+    let differing = ap.iter().zip(&bp).filter(|(x, y)| x != y).count();
+    assert!(differing < 64, "{differing} bytes differ");
+}
+
+#[test]
+fn shape_budget_frees_masks_the_frame_did_not_use() {
+    let mut ui = Ui::new();
+    ui.set_tight_masks(true);
+    // Room for one radius 8 disc (16 x 16 x 4 = 1024 bytes) and a bit more.
+    ui.set_shape_cache_budget(1500);
+    let first = large_corner_box(&mut ui, 0.0, 40.0, 8.0);
+    assert_eq!(corner_draw(&mut ui), (4, 3));
+    assert_eq!(ui.shape_cache_bytes(), 1024);
+    let revision = ui.raster_revision();
+    // Another radius while the first box is gone: the old mask makes room.
+    ui.destroy_node(first);
+    large_corner_box(&mut ui, 0.0, 40.0, 9.0);
+    assert_eq!(corner_draw(&mut ui), (4, 3));
+    assert_eq!(ui.shape_cache_bytes(), 18 * 18 * 4);
+    assert_eq!(ui.texture_slot_count(), 1);
+    assert_ne!(
+        ui.raster_revision(),
+        revision,
+        "a freed mask is a resource change"
+    );
+    // Two radii in one frame: the second cannot free the first, so it takes
+    // the span path and the cache stays under the budget.
+    let mut ui = Ui::new();
+    ui.set_tight_masks(true);
+    ui.set_shape_cache_budget(1500);
+    large_corner_box(&mut ui, 0.0, 40.0, 8.0);
+    large_corner_box(&mut ui, 50.0, 40.0, 9.0);
+    let (quads, rects) = corner_draw(&mut ui);
+    assert_eq!(quads, 4);
+    assert!(rects > 3, "the second box draws spans: {rects} rectangles");
+    assert_eq!(ui.shape_cache_bytes(), 1024);
+}
+
 // ---- virtual cursor (spec ops 27..29) -----------------------------------------
 
 /// A detached-from-flow PAINTED box at (x, y) sized w x h under `parent`

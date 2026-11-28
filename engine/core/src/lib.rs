@@ -289,6 +289,20 @@ pub(crate) fn tex_resolve(slots: &[TexSlot], handle: i32) -> Option<u32> {
     }
 }
 
+/// Free a core-owned texture handle (a baked shape mask) as `free_texture`
+/// does: storage a pending submission reads moves aside and the slot's
+/// generation changes, so old copies of the handle go stale. A stale handle
+/// is ignored.
+pub(crate) fn tex_release(slots: &mut [TexSlot], free: &mut Vec<u32>, handle: i32) {
+    let Some(slot) = tex_resolve(slots, handle) else {
+        return;
+    };
+    let slot_ref = &mut slots[slot as usize];
+    slot_ref.vacate();
+    slot_ref.gen = ((slot_ref.gen as u32 + 1) & TEX_GEN_MASK) as u16;
+    free.push(slot);
+}
+
 /// Store `tex` in a slot (LIFO reuse via `free`, else append) and return its
 /// generation-tagged handle, or -1 when the slot space is exhausted.
 pub(crate) fn tex_alloc(slots: &mut Vec<TexSlot>, free: &mut Vec<u32>, tex: Texture) -> i32 {
@@ -558,6 +572,7 @@ impl Ui {
     /// Monotonic token for texture/font/style contents consumed by renderers.
     pub fn raster_revision(&self) -> u64 {
         self.raster_revision
+            .wrapping_add(self.paint_cache.released_masks())
     }
 
     /// [`raster_revision`](Self::raster_revision) less the in-place pixel
@@ -566,6 +581,7 @@ impl Ui {
     /// the ops drawing an updated one while this stays.
     pub fn resource_revision(&self) -> u64 {
         self.resource_revision
+            .wrapping_add(self.paint_cache.released_masks())
     }
 
     fn bump_raster_revision(&mut self) {
@@ -1541,6 +1557,25 @@ impl Ui {
         tex.revision = tex.revision.wrapping_add(1);
         self.bump_texture_content();
         true
+    }
+
+    /// Caps the bytes of baked corner discs and border masks. A mask the
+    /// frame being drawn did not use is freed, oldest first, to make room
+    /// for a new one; when every mask is in use the shape is drawn with spans.
+    pub fn set_shape_cache_budget(&mut self, bytes: usize) {
+        self.paint_cache.set_shape_budget(bytes);
+    }
+
+    /// Bakes corner discs and border masks at their exact size instead of the
+    /// next power of two. A software rasterizer samples any texture size; a
+    /// GPU that needs power-of-two textures leaves this off.
+    pub fn set_tight_masks(&mut self, tight: bool) {
+        self.paint_cache.set_tight_masks(tight);
+    }
+
+    /// Bytes the baked corner discs and border masks hold now.
+    pub fn shape_cache_bytes(&self) -> usize {
+        self.paint_cache.shape_bytes()
     }
 
     /// Release a texture slot (spec op freeTexture): drop the pixels, bump
