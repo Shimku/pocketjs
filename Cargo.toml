@@ -74,6 +74,8 @@ members = [
     "tools/build/gba/bake",
     "programs/ipodnano",
     "programs/ipodnano/preview",
+    "programs/nano7g",
+    "programs/nano7g/preview",
     "programs/psp",
     "programs/vita",
     "devices/esp-idf/render-ppa",
@@ -232,6 +234,8 @@ pocketjs-gba = { path = "programs/gba", version = "0.17.0", default-features = f
 pocketjs-gba-bake = { path = "tools/build/gba/bake", version = "0.17.0", default-features = false }
 pocketjs-ipodnano = { path = "programs/ipodnano", version = "0.17.0", default-features = false }
 pocketjs-ipodnano-preview = { path = "programs/ipodnano/preview", version = "0.17.0", default-features = false }
+pocketjs-nano7g = { path = "programs/nano7g", version = "0.17.0", default-features = false }
+pocketjs-nano7g-preview = { path = "programs/nano7g/preview", version = "0.17.0", default-features = false }
 pocketjs-psp = { path = "programs/psp", version = "0.17.0", default-features = false }
 pocket-native-program = { path = "programs/native/runtime", version = "0.17.0", default-features = false }
 pocketjs-vita = { path = "programs/vita", version = "0.17.0", default-features = false }
@@ -307,4 +311,13 @@ overflow-checks = false
 debug = 1
 
 [profile.release.package."pocketjs-ipodnano-preview"]
+opt-level = 3
+
+[profile.release.package."pocketjs-nano7g"]
+opt-level = "s"
+codegen-units = 1
+overflow-checks = false
+debug = 1
+
+[profile.release.package."pocketjs-nano7g-preview"]
 opt-level = 3

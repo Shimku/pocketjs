@@ -114,6 +114,7 @@
     "./hosts/macos-embedded": "./hosts/macos-embedded/pocket.host.json",
     "./hosts/gba": "./hosts/gba/pocket.host.json",
     "./hosts/ipodnano": "./hosts/ipodnano/pocket.host.json",
+    "./hosts/nano7g": "./hosts/nano7g/pocket.host.json",
     "./components": "./framework/src/components.ts",
     "./devtools": "./framework/src/devtools.ts",
     "./display": "./framework/src/display.ts",

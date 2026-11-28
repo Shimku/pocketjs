@@ -1,0 +1,14 @@
+[package]
+name = "pocketjs-nano7g-preview"
+edition = "2021"
+
+version.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "PocketJS iPod nano 7G preview component"
+publish = false
+
+[dependencies]
+pocketjs-nano7g = { workspace = true, default-features = true, features = ["counters"] }
+png = "0.17"
