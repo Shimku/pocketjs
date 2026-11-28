@@ -83,6 +83,38 @@ pub struct Decoder {
     /// Absolute axes read as sticks: the evdev code, the Pocket axis it
     /// reports (0..=3) and the code's range.
     sticks: Vec<(u16, u32, AxisRange)>,
+    /// tslib calibration and the panel size in pixels it maps raw readings to.
+    /// Replaces the axis-range scaling for contacts.
+    calibration: Option<(Pointercal, [u32; 2])>,
+}
+/// The seven integers of a tslib `pointercal` file. A raw reading (rx, ry)
+/// maps to the panel pixel x = (a2 + a0 * rx + a1 * ry) / a6 and
+/// y = (a5 + a3 * rx + a4 * ry) / a6. The matrix swaps, inverts and scales
+/// the axes of a resistive panel, whose raw readings are rarely aligned
+/// with the screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pointercal([i64; 7]);
+impl Pointercal {
+    /// Reads the first seven whitespace-separated integers. The divisor must
+    /// not be zero.
+    pub fn parse(text: &str) -> Option<Self> {
+        let values: Vec<i64> = text
+            .split_whitespace()
+            .take(7)
+            .map(|value| value.parse().ok())
+            .collect::<Option<_>>()?;
+        let values: [i64; 7] = values.try_into().ok()?;
+        (values[6] != 0).then_some(Self(values))
+    }
+    /// The panel pixel a raw reading touches.
+    fn panel(self, x: i32, y: i32) -> (f64, f64) {
+        let [a0, a1, a2, a3, a4, a5, a6] = self.0;
+        let (x, y) = (i64::from(x), i64::from(y));
+        (
+            (a2 + a0 * x + a1 * y) as f64 / a6 as f64,
+            (a5 + a3 * x + a4 * y) as f64 / a6 as f64,
+        )
+    }
 }
 impl Decoder {
     /// Contact IDs are reserved per device. Distinct devices must use disjoint
@@ -120,7 +152,34 @@ impl Decoder {
             pointer_enabled: false,
             keymap: None,
             sticks: Vec::new(),
+            calibration: None,
         })
+    }
+    /// Maps contacts through a tslib calibration for a panel of `panel`
+    /// pixels, then scales them to this decoder's viewport. Without one,
+    /// contacts scale linearly from the device's axis ranges.
+    pub fn set_calibration(&mut self, calibration: Pointercal, panel: [u32; 2]) {
+        self.calibration = (!panel.contains(&0)).then_some((calibration, panel));
+    }
+    /// The viewport position of a raw touch reading.
+    fn contact_position(&self, x: i32, y: i32) -> (f32, f32) {
+        match self.calibration {
+            Some((calibration, panel)) => {
+                let (px, py) = calibration.panel(x, y);
+                let scale = |value: f64, panel: u32, extent: u32| {
+                    let reach = f64::from(panel.saturating_sub(1)).max(1.0);
+                    (value / reach).clamp(0.0, 1.0) * f64::from(extent.saturating_sub(1))
+                };
+                (
+                    scale(px, panel[0], self.extent[0]) as f32,
+                    scale(py, panel[1], self.extent[1]) as f32,
+                )
+            }
+            None => (
+                self.ranges[0].coordinate(x, self.extent[0]),
+                self.ranges[1].coordinate(y, self.extent[1]),
+            ),
+        }
     }
     fn release(&mut self, slot: usize, cancel: bool) {
         if let Some(id) = self.current.touches[slot].id.take() {
@@ -363,11 +422,12 @@ impl Decoder {
         }
         for touch in &self.published.touches {
             if let Some(id) = touch.id {
+                let (x, y) = self.contact_position(touch.x, touch.y);
                 frame.contacts.push(Contact {
                     surface: self.surface,
                     id,
-                    x: self.ranges[0].coordinate(touch.x, self.extent[0]),
-                    y: self.ranges[1].coordinate(touch.y, self.extent[1]),
+                    x,
+                    y,
                     cancelled: false,
                 });
             }
@@ -439,6 +499,55 @@ mod tests {
         let mut f = InputFrameBuilder::new();
         d.append(&mut f);
         f
+    }
+    /// A pointercal file from a resistive 480x640 panel whose raw axes are
+    /// swapped relative to the screen.
+    const SWAPPED_480X640: &str = "557 38667 -4654632 -51172 121 46965312 65536 ";
+    fn touch(d: &mut Decoder, x: i32, y: i32) -> (f32, f32) {
+        d.event(1, 330, 1);
+        d.event(3, 0, x);
+        d.event(3, 1, y);
+        let f = report(d);
+        d.event(1, 330, 0);
+        report(d);
+        (f.contacts[0].x, f.contacts[0].y)
+    }
+    #[test]
+    fn pointercal_parses_seven_integers_and_rejects_the_rest() {
+        let c = Pointercal::parse(SWAPPED_480X640).unwrap();
+        assert_eq!(c.0, [557, 38667, -4654632, -51172, 121, 46965312, 65536]);
+        assert_eq!(Pointercal::parse("1 2 3 4 5 6"), None);
+        assert_eq!(Pointercal::parse("1 2 3 4 5 6 x"), None);
+        assert_eq!(Pointercal::parse("1 2 3 4 5 6 0"), None);
+    }
+    #[test]
+    fn pointercal_maps_swapped_raw_axes_to_the_viewport() {
+        let c = Pointercal::parse(SWAPPED_480X640).unwrap();
+        let ranges = [AxisRange { min: 0, max: 1023 }; 2];
+        let mut full = Decoder::new([480, 640], ranges, 0, 1).unwrap();
+        full.set_calibration(c, [480, 640]);
+        // High raw x with low raw y is the top left corner; low x with high
+        // y is the bottom right.
+        let (x, y) = touch(&mut full, 910, 125);
+        assert!(x < 20.0 && y < 40.0, "{x} {y}");
+        let (x, y) = touch(&mut full, 110, 900);
+        assert!(x > 440.0 && y > 590.0, "{x} {y}");
+        // A viewport of half the panel's size receives half the coordinates.
+        let mut half = Decoder::new([240, 320], ranges, 0, 1).unwrap();
+        half.set_calibration(c, [480, 640]);
+        let (x, y) = touch(&mut half, 110, 900);
+        assert!(
+            x > 220.0 && x <= 239.0 && y > 295.0 && y <= 319.0,
+            "{x} {y}"
+        );
+    }
+    #[test]
+    fn pointercal_clamps_readings_outside_the_panel() {
+        let c = Pointercal::parse(SWAPPED_480X640).unwrap();
+        let mut d = Decoder::new([480, 640], [AxisRange { min: 0, max: 1023 }; 2], 0, 1).unwrap();
+        d.set_calibration(c, [480, 640]);
+        assert_eq!(touch(&mut d, 0, 1023), (479.0, 639.0));
+        assert_eq!(touch(&mut d, 1023, 0), (0.0, 0.0));
     }
     #[test]
     fn gamepad_hat_select_and_second_triggers_are_buttons() {
