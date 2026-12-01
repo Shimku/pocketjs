@@ -22,12 +22,16 @@ function project(files: Record<string, string>): string {
   return directory;
 }
 
+function stripAnsi(text: string): string {
+  return text.replace(/\x1b\[[0-9;]*m/g, "");
+}
+
 function build(directory: string, ...flags: string[]): { code: number; out: string; err: string } {
   const run = Bun.spawnSync(
     [process.execPath, "tools/build.ts", join(directory, "main.tsx"), `--project-root=${directory}`, `--outdir=${join(directory, "out")}`, ...flags],
     { cwd: ROOT, stdout: "pipe", stderr: "pipe" },
   );
-  return { code: run.exitCode, out: run.stdout.toString(), err: run.stderr.toString() };
+  return { code: run.exitCode, out: stripAnsi(run.stdout.toString()), err: stripAnsi(run.stderr.toString()) };
 }
 
 const MAIN = (view: string): string =>
